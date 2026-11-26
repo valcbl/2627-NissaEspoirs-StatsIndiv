@@ -255,6 +255,7 @@ footer{border-top:1px solid var(--line);padding-top:10px}
 .evro{margin:0 0 14px;padding:10px 14px;border:1px dashed var(--line);border-radius:10px;color:var(--muted);font-size:13px;background:var(--card)}
 .evbar .msg{margin-left:auto;font-size:12px}
 /* Fiche individuelle */
+[hidden]{display:none!important}
 .fiche{background:var(--card);border:1px solid var(--line);border-top:5px solid var(--nissa);border-radius:12px;padding:22px 24px 18px;display:flex;flex-direction:column;gap:18px;position:relative;overflow:hidden}
 .fiche::before{content:"";position:absolute;inset:0;background:repeating-linear-gradient(135deg,transparent 0 22px,rgba(127,127,120,.05) 22px 23px);pointer-events:none}
 .fiche>*{position:relative}
@@ -327,6 +328,12 @@ footer{border-top:1px solid var(--line);padding-top:10px}
 .mtab td.pc{padding:2px}
 .mtab select.psel{font:inherit;font-size:12px;padding:4px 2px;border:1px solid var(--line);border-radius:6px;background:var(--card);color:var(--ink);width:48px;cursor:pointer}
 .mtab select.psel:focus{border-color:var(--nissa);outline:none}
+
+/* Mode intégré (HUB) */
+.hub body{background:transparent}
+.hub .wrap{padding-block:10px 28px}
+.hub-open{font-size:12px;font-weight:600;color:var(--muted);text-decoration:none;padding:6px 4px}
+.hub-open:hover{color:var(--nissa)}
 </style>
 <div class="wrap">
 <div class="bar-tools no-print">
@@ -1115,6 +1122,7 @@ function renderFiche(){
   if(!list.length){ renderReport(null); return; }
   const all=seasonData(list).players;
   const names=[...new Set([...ROSTER.map(r=>r.display),...all.map(p=>p.name)])].sort((a,b)=>(posteOf(a)||99)-(posteOf(b)||99)||a.localeCompare(b,'fr'));
+  if(HUB_WANT){ const k=nkey(HUB_WANT); const hit=names.find(x=>nkey(x)===k)||names.find(x=>{ const r=rosterOf(x); return r&&(nkey((r.prenom||'')+r.nom)===k||nkey(r.nom+(r.prenom||''))===k); }); if(hit){ FICHE.n=hit; HUB_WANT=null; } }
   if(!names.includes(FICHE.n)) FICHE.n=[...all].sort((a,b)=>b.actions-a.actions)[0]?.name||names[0];
   if(FICHE.scope!=='saison'&&!list.find(m=>m.id===FICHE.scope)) FICHE.scope='saison';
   const season=FICHE.scope==='saison', n=FICHE.n, r=rosterOf(n);
@@ -1455,6 +1463,26 @@ async function exportPDF(){
   }
 }
 $('btnExport').addEventListener('click',exportPDF);
+
+/* ===== Intégration dans le HUB (iframe) et liens directs =====
+   ?vue=saison|fiche|comparer|temps|<id du match>  &joueur=Nom   ·   ?hub=1 force le mode intégré */
+const HUB_VIEWS={saison:'__saison',fiche:'__fiche',comparer:'__compare',comparaison:'__compare',temps:'__minutes',minutes:'__minutes'};
+const HUB_Q=new URLSearchParams(location.search);
+let HUB_VIEW=HUB_Q.get('vue')?(HUB_VIEWS[HUB_Q.get('vue').toLowerCase()]||HUB_Q.get('vue')):null;
+let HUB_WANT=HUB_Q.get('joueur')||null;
+const HUB_IN=(()=>{ try{ return window.self!==window.top; }catch(e){ return true; } })();
+if((HUB_IN&&HUB_Q.get('hub')!=='0')||HUB_Q.get('hub')==='1'){
+  document.documentElement.classList.add('hub');
+  const right=document.querySelector('.bar-tools .right');
+  if(right&&HUB_IN){ const a=document.createElement('a'); a.className='hub-open'; a.href=location.href.replace(/([?&])hub=1&?/,'$1'); a.target='_blank'; a.rel='noopener'; a.textContent='Ouvrir en plein écran ↗'; right.appendChild(a); }
+}
+window.addEventListener('message',e=>{
+  const d=e.data; if(!d||d.type!=='nissa-stats') return;
+  if(d.joueur) HUB_WANT=String(d.joueur);
+  const id=d.vue?(HUB_VIEWS[String(d.vue).toLowerCase()]||String(d.vue)):current;
+  if(id&&(id.startsWith('__')||MATCHES.some(m=>m.id===id))) show(id);
+});
+if(HUB_IN){ const tell=()=>{ try{ parent.postMessage({type:'nissa-stats:vue',vue:current},'*'); }catch(e){} }; const _show=show; show=function(id){ _show(id); tell(); }; }
 (async()=>{ if(window.__EXPORT_HOOK){ $('btnExport').hidden=false; return; } if(!window.claude?.use) return; const [dl,u]=await Promise.all([claude.use('downloads'),claude.use('user')]); const own=u?await u.isOwner():false; if(dl&&own){ DL=dl; $('btnExport').hidden=false; } })();
 
 /* ===== Démarrage ===== */
@@ -1466,6 +1494,7 @@ renderReport(null); fillSelect();
   DB=db;
   if(user){ const [own,ed,c]=await Promise.all([user.isOwner(),user.canEdit(),user.can('data.write')]); OWNER=own; DATA_W=c!==false&&(own||ed||c===true); if(!(own||ed)||c===false){ canWrite=false; $('btnImport').hidden=true; $('importPanel').hidden=true; } } else { canWrite=false; DATA_W=false; $('btnImport').hidden=true; }
   let saved=null; try{ saved=localStorage.getItem('match'); }catch(e){}
+  if(HUB_VIEW) saved=HUB_VIEW;
   db.doc('effectif/saison').onSnapshot(s=>{ const d=s.exists?s.data():null; setRoster(d&&d.joueurs||[]); if(current) show(current); },()=>{});
   db.doc('temps/pro').onSnapshot(s=>{ const d=s.exists?s.data():null; PRO={joueurs:[...((d&&d.joueurs)||[])],minutes:JSON.parse(JSON.stringify((d&&d.minutes)||{}))}; PROC=JSON.parse(JSON.stringify((d&&d.couleurs)||{}));
     if(current===MIN_ID && !(document.activeElement&&document.activeElement.closest&&document.activeElement.closest('.mtab'))) renderMinutes(); },()=>{});
